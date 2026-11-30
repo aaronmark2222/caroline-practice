@@ -1,6 +1,6 @@
 # Caroline Practice — App Plan (master document)
 
-_Last reconciled: **2026-11-17** (Update App Plan) · cache markers `app.js?v=20261117-2`, `styles.css?v=20261117-1`, `als.js?v=20261116-1`, `sw.js` (cache `cp-app-shell-v1`) · repo `main` = `gh-pages` · Supabase migrations `20261116151128_caroline_practice_init`, `20261116185752_caroline_practice_analytics` (files in `supabase/migrations/` under the live versions) · Edge Function `caroline-audio` **v2** (deployed source = repo) · Ableton control surface **CarolineSync 1.0** (installed files = repo, md5 checked) · Mac folder clone = GitHub._
+_Last reconciled: **2026-12-01** (Update App Plan) · cache markers `app.js?v=20261117-2`, `styles.css?v=20261117-1`, `als.js?v=20261116-1`, `sw.js` (cache `cp-app-shell-v1`) · repo `main` = `gh-pages` · Supabase migrations `20261116151128_caroline_practice_init`, `20261116185752_caroline_practice_analytics` (files in `supabase/migrations/` under the live versions) · Edge Function `caroline-audio` **v2** (deployed source = repo) · Ableton control surface **CarolineSync 1.0** (installed files = repo, md5 checked) · Mac folder clone = GitHub._
 
 The single source of truth for resuming work on **Caroline Practice**. It started as a side project inside the claude.ai Project "TSP Band App" and moved to its own claude.ai Project on 17 Nov 2026; it still shares the TSP Band App's Supabase project and R2 bucket (see §2), but its code, docs and Ableton bridge are separate and the band app must never be edited for it. Read sections 0–4 before changing anything. Live code and databases win over this file; this file wins over memory.
 
@@ -31,6 +31,8 @@ A practice player for **Caroline**'s students, who are performing three songs at
 2. **Ableton Sync** (admin only): read the `.als`, export and upload the audio (CarolineSync), upload by hand, and the **Usage** report.
 
 **Real-world use:** Caroline uses it to teach her students for about two weeks from 17 Nov 2026 (annual day). Usage analytics (§5, §6) record everything for performance and error troubleshooting.
+
+**Real use, 17–30 Nov 2026** (from `cp_usage_*`): 16 devices, ~95 sessions, ~29 h app open, ~3.6 h of actual practice, 69 plays (≥30 s). Busiest days 24 Nov (6 devices), 28 Nov (9 devices) and 30 Nov (6 devices). Most devices are Chrome on Android/“Linux” (Android tablets or Chromebooks report as Linux) plus one Windows PC (Edge), Caroline's iPhone and Aaron's Mac; none has been given a device name, so the report shows only the model. Rooms are the main way it is used: 16 rooms made, 28 joins; room time ≈ 163 min of the ≈ 213 min of practice. By song: Ashayein 79 min, Lokada Kalaji 77 min, Lean On Me 57 min. Mixdown is used about 2.5× as much as Multitrack.
 
 Users: **Aaron** (admin, signs in with his TSP Work email/password) and **Caroline** (teacher, username `caroline`; she uses one sign-in on many devices). Students do not have accounts; they use Caroline's devices or a room.
 
@@ -134,17 +136,21 @@ Functions `cp_is_member()`, `cp_is_admin()` (security definer, authenticated onl
 
 `python3 -m unittest discover -s tools/ableton-remote-script/tests` (CarolineSync link guard, open-set guard, export plan with stubbed Live).
 
-Headless Chrome (Playwright) with a fake supabase-js module (routes esm.sh) and generated tone MP3s covers playback, mixer, lyrics, full screen, the Sync page and two-page rooms (BroadcastChannel stand-in). Note: python's `http.server` has no Range support, so Mixdown seeking fails there but not on R2.
+Headless Chrome (Playwright) with a fake supabase-js module (routes esm.sh) and generated tone MP3s covers playback, mixer, lyrics, full screen, the Sync page and two-page rooms (BroadcastChannel stand-in). **Room harness (17 Nov):** two separate browser contexts (host admin, follower teacher); the fake module's `channel()` relays broadcasts and presence through a Node `exposeBinding('__rtSend')` to the other pages; `window.__rtKill()` drops a page's socket silently (stays `errored`/`joining`), `window.__rtHalfDead = true` keeps it `joined` but passes nothing, `__rtRestore()` heals; the host's background tab is simulated with `requestAnimationFrame = () => 0`. Songs are 5–7 s WAV tones served with Range support. Kept only in the workspace (`tools/*.mjs` is git-ignored); rebuild from this description. Note: python's `http.server` has no Range support, so Mixdown seeking fails there but not on R2.
 
 ## 10. Known issues / not yet checked
 
 - The Claude cloud workspace cannot reach Supabase or esm.sh directly (proxy); test with the headless harness (§9) and the built-in browser on Aaron's Mac. Aaron has signed in, read the set and exported/uploaded all three songs with CarolineSync (16 Nov).
-- Analytics just went live (17 Nov); first real rows not yet checked. Ask Caroline to name each device (account menu › Name this device) so the report is readable.
-- Multiple rooms at once: estimated 5–6 rooms of ~5 devices within the Free plan's 100 realtime messages/s (shared with TSP Work); untested. Rooms could be made ~2x lighter if needed.
-- The bar counter / latency fix awaits Aaron's answers (headphones, browser); `audio_output` events now record each device's latency.
+- **Followers left in a dead room keep reconnecting (seen 1 Dec, not yet fixed).** 796 `room reconnect` events (760 from followers) vs 321 `reconnected`. Pattern: the host closes its tab without ending the room (no `bye`), and a follower that stays open keeps rebuilding the channel about once a minute for hours (one device on 30 Nov: room BWZV, ~5 h, `quiet_ms` up to 18 M; a Windows PC on 28 Nov: room TN4X, 146 tries in an hour). Harmless to playback, but it costs realtime connections (shared with TSP Work) and floods `cp_events`. Fix to make: after the host has been absent from presence for a few minutes, the follower shows "The host has left" and leaves the room by itself; also don't rebuild while presence shows no host.
+- **`audio_error` "not saved on this device, and no connection" while online** (7 events, 20 and 24 Nov, Windows PC and one Chrome/Linux device, tracks `parts-brass`, `parts-lead-guitar`, `stems-others`): a Multitrack file failed to download although the device reported being online. Probably an expired signed link (links last 3 h; the file list is reused for 2.5 h) or a dropped download. To investigate: retry once with fresh links before reporting the error.
+- Devices are unnamed in the Usage report: ask Caroline to use account menu › Name this device on each classroom device.
+- Multiple rooms at once: up to ~5 rooms in a day so far with no realtime errors seen; the 5–6 rooms × ~5 devices estimate on the Free plan (shared with TSP Work) is still untested at full load.
+- Bar counter / latency: no further report from Aaron. Recorded output latency is 0–0.03 s on every student device; only Aaron's Mac showed 0.16 s once (Bluetooth likely). Still awaiting Aaron's headphones/browser answer if it recurs.
 - iPhone memory with many long multitrack tracks is untested; phones decode at 24 kHz and only audible tracks.
 
 ## 11. Decision log
+
+- **2026-12-01:** Two weeks of real use reviewed (see §1); rooms are the main use. Abandoned-room reconnect loop and the online download error noted in §10 for fixing.
 
 - **2026-11-17:** Caroline uses the app with students for ~2 weeks; Aaron wants as much usage data as possible (sessions per device, run time, practice times, counts, errors). Built `cp_sessions` / `cp_plays` / `cp_events` + Usage report + CSV export. App development moves to its own claude.ai Project.
 
@@ -152,6 +158,8 @@ Headless Chrome (Playwright) with a fake supabase-js module (routes esm.sh) and 
 - **2026-11-16:** Built as a separate public repo with Pages from `gh-pages`; shares TSP's Supabase project (so the existing R2 secrets work) with `cp_` tables and its own Edge Function; R2 under `caroline/` in the same bucket; songs from locators only; Aaron admin with his TSP login, Caroline as username `caroline`; Mac folder is a clone with a git-ignored `private/`.
 
 ## 12. Changelog of this plan
+
+- **2026-12-01:** Update App Plan: GitHub `main` = `gh-pages` = Mac clone (`904582e`); no new `cp_` migrations (live `cp_` tables, policies and functions match the two migration files; newer migrations in the shared project belong to TSP Work and the separate White Christmas practice app); `caroline-audio` still v2 = repo; CarolineSync installed files = repo (md5). Added real-use summary (§1), new known issues (§10), room harness notes (§9).
 
 - **2026-11-17:** Rooms: self-healing realtime connection, followers never run past the host's last message, "When a song ends" (stay / next / play next) — fixes the follower stuck at the end of a song (Aaron, 17 Nov). Tested in the headless harness with two pages, a silently dropped follower socket, a half-dead host socket, the host's frame loop stopped, follower reload and room end.
 
